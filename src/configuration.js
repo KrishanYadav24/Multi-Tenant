@@ -50,10 +50,10 @@ export async function saveHall(tx, user, input, id = randomUUID(), updating = fa
   requireThat(!duplicate, 'That building already has a hall with this room number.', 409);
 
   if (existing) {
-    const archived = await tx.get(`SELECT e.state FROM exam_halls h
+    const archived = await tx.get(`SELECT e.state, h.closed FROM exam_halls h
       JOIN exams e ON e.tenant_id = h.tenant_id AND e.id = h.exam_id
-      WHERE h.tenant_id = ? AND h.hall_id = ? AND e.state <> 'DRAFT' AND h.closed = 0
-      ORDER BY CASE WHEN e.state = 'COMPLETED' THEN 1 ELSE 0 END LIMIT 1`, tenant, id);
+      WHERE h.tenant_id = ? AND h.hall_id = ? AND e.state <> 'DRAFT'
+      ORDER BY CASE WHEN h.closed = 0 AND e.state <> 'COMPLETED' THEN 0 ELSE 1 END LIMIT 1`, tenant, id);
     if (archived) {
       const previous = await tx.all('SELECT row_no, col_no FROM seats WHERE tenant_id = ? AND hall_id = ? AND usable = 0', tenant, id);
       const blocks = new Set(blocked.map((seat) => seat.join(':')));
@@ -61,8 +61,10 @@ export async function saveHall(tx, user, input, id = randomUUID(), updating = fa
         existing[key] === { building, room, floor, rows, columns, accessible }[key])
         && previous.length === blocked.length && previous.every((seat) => blocks.has(`${seat.row_no}:${seat.col_no}`));
       requireThat(same, 'This hall has seating history. Configure new blocks through the exam session.', 409);
-      requireThat(active || archived.state === 'COMPLETED', 'Close the hall in its scheduled exam before deactivating it.', 409);
+      requireThat(active || archived.closed || archived.state === 'COMPLETED',
+        'Close the hall in its scheduled exam before deactivating it.', 409);
       await tx.run('UPDATE halls SET active = ? WHERE tenant_id = ? AND id = ?', active, tenant, id);
+      await audit(tx, tenant, user.username, 'HALL_UPDATED', null, { hall: id, building, room, active });
       return { id };
     }
     await tx.run('UPDATE halls SET building = ?, room = ?, floor = ?, rows = ?, columns = ?, accessible = ?, active = ? WHERE tenant_id = ? AND id = ?',

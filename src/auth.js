@@ -50,8 +50,9 @@ export async function login(db, input) {
   const account = campus && await db.transaction(campus.id,
     (tx) => tx.get('SELECT * FROM accounts WHERE tenant_id = ? AND username = ?', campus.id, username),
     { write: false });
-  const valid = await bcrypt.compare(password, account?.password_hash ?? dummyHash);
-  requireThat(valid && account, 'Invalid credentials.', 401);
+  const hash = account?.password_hash;
+  const valid = await bcrypt.compare(password, hash && hash !== '!' ? hash : dummyHash);
+  requireThat(valid && hash !== '!' && account, 'Invalid credentials.', 401);
   const token = randomBytes(32).toString('base64url');
   await db.transaction(campus.id, async (tx) => {
     await tx.run('DELETE FROM login_sessions WHERE tenant_id = ? AND expires_at <= ?', campus.id, Date.now());

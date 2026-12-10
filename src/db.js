@@ -13,7 +13,19 @@ export async function openDatabase({
   file = process.env.SQLITE_PATH || 'data/exams.sqlite',
 } = {}) {
   if (url) {
-    const pool = new pg.Pool({ connectionString: url });
+    const pool = new pg.Pool({
+      connectionString: url,
+      types: {
+        getTypeParser(oid, format) {
+          if (oid !== pg.types.builtins.INT8 || format === 'binary') return pg.types.getTypeParser(oid, format);
+          return (value) => {
+            const number = Number(value);
+            if (!Number.isSafeInteger(number)) throw new RangeError('Database integer exceeds safe JavaScript range.');
+            return number;
+          };
+        },
+      },
+    });
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
