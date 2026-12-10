@@ -10,7 +10,8 @@
     "start": "node --env-file-if-exists=.env src/server.js",
     "test": "node --test",
     "demo": "node --env-file-if-exists=.env src/demo.js",
-    "provision": "node --env-file-if-exists=.env src/provision.js"
+    "provision": "node --env-file-if-exists=.env src/provision.js",
+    "ops": "node --env-file-if-exists=.env src/ops.js"
   },
   "dependencies": {
     "@zxing/browser": "^0.1.5",

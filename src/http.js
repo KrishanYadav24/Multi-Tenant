@@ -64,14 +64,19 @@ export async function createApplication({ database, cache, secureCookies = proce
   const streams = new Set();
   const failures = new Map();
   let activeLogins = 0;
+  function refreshTenant(tenant) {
+    for (const stream of streams) {
+      if (stream.tenant === tenant && !stream.response.write('event: refresh\ndata: {}\n\n')) stream.response.end();
+    }
+  }
+  await store.subscribe(refreshTenant);
   const routes = [];
   const add = (method, pattern, role, handle) => routes.push({ method, pattern, role, handle });
   const read = (context, operation) => db.transaction(context.user.tenant, operation, { write: false });
   const write = async ({ user }, operation) => {
     const result = await db.transaction(user.tenant, operation);
-    for (const stream of streams) {
-      if (stream.tenant === user.tenant && !stream.response.write('event: refresh\ndata: {}\n\n')) stream.response.end();
-    }
+    refreshTenant(user.tenant);
+    store.announce(user.tenant);
     return result;
   };
 
