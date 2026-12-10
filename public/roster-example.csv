@@ -1,0 +1,7 @@
+kind,code,title,cohort,regNo,name,email,accessible,password,courseCode
+courses,CS101,Algorithms,CSE-Y2,,,,,,
+courses,MA102,Discrete Mathematics,MATH-Y2,,,,,,
+students,,,,REG001,Sample Student,student1@example.invalid,true,,
+students,,,,REG002,Sample Student 2,student2@example.invalid,false,,
+enrollments,,,,REG001,,,,,CS101
+enrollments,,,,REG002,,,,,MA102

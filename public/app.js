@@ -1,0 +1,264 @@
+import { renderAdmin } from './admin.js';
+import { renderInvigilator, renderStudent, syncAttendance } from './views.js';
+
+export const state = { user: null, tab: 'exams', exam: null, hall: null };
+const app = document.querySelector('#app');
+const editor = document.querySelector('#editor');
+let stream;
+let clock;
+let toastTimer;
+let refreshTimer;
+let live = false;
+let requestVersion = 0;
+
+export function h(tag, options = {}, ...children) {
+  const element = document.createElement(tag);
+  for (const [key, value] of Object.entries(options)) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key === 'class') element.className = value;
+    else if (key === 'data') Object.assign(element.dataset, value);
+    else if (key.startsWith('on')) element.addEventListener(key.slice(2).toLowerCase(), value);
+    else if (key in element && !key.includes('-')) element[key] = value;
+    else element.setAttribute(key, value === true ? '' : value);
+  }
+  for (const child of children.flat(Infinity)) {
+    if (child !== null && child !== undefined && child !== false) element.append(child);
+  }
+  return element;
+}
+
+export async function api(path, { method = 'GET', body, type = 'application/json' } = {}) {
+  const response = await fetch('/api' + path, {
+    method,
+    ...(body !== undefined && { headers: { 'Content-Type': type }, body: type === 'application/json' ? JSON.stringify(body) : body }),
+  });
+  const data = await response.json();
+  if (!response.ok) throw Object.assign(new Error(data.error), { status: response.status, details: data.details });
+  return data;
+}
+
+export function errorText(error) {
+  if (!error.details) return error.message;
+  if (Array.isArray(error.details)) {
+    return [error.message, ...error.details.slice(0, 8).map((item) => item.source
+      ? `${item.source} · ${item.message}` : `${item.building ?? ''} ${item.room ?? ''}`)].join('\n');
+  }
+  if ('totalDeficit' in error.details) {
+    return `${error.message} Total deficit: ${error.details.totalDeficit}. Accessible deficit: ${error.details.accessibleDeficit}.`;
+  }
+  return error.message;
+}
+
+export function notify(message) {
+  const toast = document.querySelector('#toast');
+  toast.textContent = message;
+  toast.classList.add('shown');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove('shown'), 4500);
+}
+
+export const button = (label, callback, variant = 'secondary', options = {}) =>
+  h('button', { type: 'button', class: `button ${variant}`, onclick: callback, ...options }, label);
+export const link = (label, url, variant = 'secondary') => h('a', { class: `button ${variant}`, href: url }, label);
+export const status = (value) => h('span', { class: `status s-${value.toLowerCase()}` },
+  value[0] + value.slice(1).toLowerCase());
+
+export function date(value) {
+  return new Intl.DateTimeFormat('en-IN', {
+    dateStyle: 'medium', timeStyle: 'short', timeZone: state.user?.timezone ?? 'UTC',
+  }).format(Number(value));
+}
+
+export function header(title, description, actions) {
+  return h('div', { class: 'page-heading' }, h('div', {}, h('h1', {}, title), h('p', {}, description)), actions);
+}
+
+export function field(label, attrs = {}) {
+  return h('label', { class: 'field' }, h('span', {}, label), h('input', attrs));
+}
+
+export function check(label, attrs) {
+  return h('label', { class: 'check' }, h('input', { type: 'checkbox', ...attrs }), h('span', {}, label));
+}
+
+export function entries(form) {
+  return Object.fromEntries(new FormData(form));
+}
+
+export function empty(title, description) {
+  return h('div', { class: 'empty' }, h('strong', {}, title), h('p', {}, description));
+}
+
+export function table(headings, rows) {
+  return h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {},
+    headings.map((heading) => h('th', { scope: 'col' }, heading)))), h('tbody', {}, rows.map((row) =>
+    h('tr', {}, row.map((value) => h('td', {}, value ?? '—')))))));
+}
+
+export function openEditor(title, description, fields, save, label = 'Save') {
+  const message = h('div', { class: 'form-error', role: 'alert', hidden: true });
+  const submit = h('button', { class: 'button primary', type: 'submit' }, label);
+  const close = button('Cancel', () => editor.close());
+  const form = h('form', { class: 'editor-form' }, fields, message, h('div', { class: 'actions form-actions' }, close, submit));
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    message.hidden = true;
+    submit.disabled = close.disabled = true;
+    try {
+      await save(form);
+      editor.close();
+      await refresh();
+    } catch (error) {
+      message.textContent = errorText(error);
+      message.hidden = false;
+    } finally {
+      submit.disabled = close.disabled = false;
+    }
+  });
+  editor.replaceChildren(h('div', { class: 'editor-heading' }, h('h2', { id: 'editor-title' }, title), h('p', {}, description)), form);
+  editor.showModal();
+}
+
+export function seatGrid(rows, columns, display) {
+  const grid = h('div', { class: 'seat-grid', 'aria-label': 'Seat layout' });
+  grid.style.gridTemplateColumns = `repeat(${columns}, minmax(29px, 1fr))`;
+  for (let row = 1; row <= rows; row++) {
+    for (let col = 1; col <= columns; col++) grid.append(display(row, col));
+  }
+  return h('div', { class: 'grid-scroll' }, grid);
+}
+
+function navigate(tab) {
+  state.tab = tab;
+  state.hall = null;
+  layout();
+  refresh();
+}
+
+const icons = {
+  exams: 'M5 4h14v16H5zM8 2v4m8-4v4M5 9h14m-10 4h2m3 0h2m-7 4h2',
+  halls: 'M3 20h18M5 20V8l7-4 7 4v12M9 20v-6h6v6m-6-9h6',
+  staff: 'M16 20v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m16 0v-2a4 4 0 0 0-3-4M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm6-7a4 4 0 0 1 0 7',
+  seat: 'M6 13V5h12v8M4 13h16v4H4zM6 17v3m12-3v3',
+};
+function icon(key) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  path.setAttribute('d', icons[key]);
+  svg.append(path);
+  return svg;
+}
+function brand() {
+  return h('div', { class: 'brand' }, h('span', { class: 'brand-mark' }, icon('seat')), h('span', {}, 'Exam desk'));
+}
+
+function layout() {
+  const user = state.user;
+  if (!user) return signIn();
+  const admin = user.role === 'admin';
+  const label = { admin: 'Exam controller', student: 'Student', invigilator: 'Invigilator' }[user.role];
+  const nav = admin ? [['exams', 'Exam sessions'], ['halls', 'Exam halls'], ['staff', 'Invigilators']] : [['exams', user.role === 'student' ? 'My seat' : 'My duties']];
+  const items = nav.map(([key, text]) => h('button', { type: 'button', class: state.tab === key ? 'nav-item active' : 'nav-item',
+    'aria-current': state.tab === key ? 'page' : undefined, onclick: () => navigate(key) }, icon(key), h('span', {}, text)));
+  app.replaceChildren(h('div', { class: 'shell' },
+    h('aside', { class: 'sidebar' }, brand(), h('div', { class: 'campus' }, h('small', {}, 'CAMPUS'), h('strong', {}, user.campus)),
+      h('nav', { 'aria-label': 'Workspace' }, items),
+      h('div', { class: 'profile' }, h('span', { class: 'avatar' }, user.username.slice(0, 2)),
+        h('div', {}, h('strong', {}, user.username), h('small', {}, label)))),
+    h('div', { class: 'body' }, h('div', { class: 'topbar' }, h('span', {}, label + ' workspace'),
+      button('Sign out', async () => {
+        try {
+          await api('/logout', { method: 'POST', body: {} });
+          reset();
+        } catch (error) {
+          if (error.status === 401) reset();
+          else notify(error.message);
+        }
+      }, 'plain')),
+      h('main', { id: 'workspace', tabindex: -1 }, h('p', { class: 'muted' }, 'Loading workspace…')))));
+}
+
+function signIn() {
+  const notice = h('p', { class: 'form-error', hidden: true, role: 'alert' });
+  const submit = h('button', { class: 'button primary', type: 'submit' }, 'Sign in');
+  const form = h('form', { class: 'login-form' },
+    field('Campus code', { name: 'campus', required: true, placeholder: 'Campus code', autocapitalize: 'none' }),
+    field('Username or registration number', { name: 'username', required: true, autocomplete: 'username' }),
+    field('Password', { name: 'password', type: 'password', required: true, autocomplete: 'current-password' }), notice, submit);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    notice.hidden = true;
+    submit.disabled = true;
+    try {
+      await api('/login', { method: 'POST', body: entries(form) });
+      start(await api('/me'));
+    } catch (error) {
+      notice.textContent = error.message;
+      notice.hidden = false;
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  app.replaceChildren(h('main', { id: 'workspace', class: 'signin' },
+    h('div', { class: 'signin-art' }, brand(), h('div', { class: 'signin-copy' },
+      h('h1', {}, 'Campus exams,', h('br'), 'in one place.'),
+      h('p', {}, 'Find your exam seat, manage hall assignments, or check in students.')),
+    h('div', { class: 'seat-motif', 'aria-hidden': 'true' }, Array.from({ length: 40 }, (_, index) =>
+      h('span', { class: [6, 9, 20, 27, 33].includes(index) ? 'lit' : '' })))),
+    h('div', { class: 'signin-panel' }, h('div', { class: 'signin-content' }, h('h2', {}, 'Sign in to Exam desk'),
+      h('p', {}, 'Use the campus credentials provided by your exam office.'), form))));
+}
+
+function reset() {
+  requestVersion++;
+  stream?.close();
+  clearInterval(clock);
+  clearTimeout(refreshTimer);
+  if (editor.open) editor.close();
+  Object.assign(state, { user: null, tab: 'exams', exam: null, hall: null, previousSeat: null, rosterFilter: '', invigilatorSnapshot: null });
+  live = false;
+  layout();
+}
+
+export async function refresh({ quiet = false } = {}) {
+  if (!state.user || (quiet && (editor.open || document.activeElement?.matches('input, select, textarea')))) return;
+  const version = ++requestVersion;
+  const main = document.querySelector('#workspace');
+  try {
+    const render = { admin: renderAdmin, student: renderStudent, invigilator: renderInvigilator }[state.user.role];
+    const content = await render();
+    if (version === requestVersion) main.replaceChildren(...[content].flat(Infinity).filter(Boolean));
+  } catch (error) {
+    if (version !== requestVersion) return;
+    if (error.status === 401) reset();
+    else if (!quiet) main.replaceChildren(header('Workspace unavailable', error.message), button('Try again', () => refresh()));
+  }
+}
+
+function start(user) {
+  state.user = user;
+  layout();
+  refresh();
+  if (typeof EventSource === 'function') {
+    stream = new EventSource('/api/events');
+    stream.onopen = () => { live = true; };
+    stream.onerror = () => { live = false; };
+    stream.addEventListener('refresh', () => {
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => refresh({ quiet: true }), 250);
+    });
+  }
+  let ticks = 0;
+  clock = setInterval(() => {
+    syncAttendance();
+    ticks++;
+    if (!live || ticks % 3 === 0) refresh({ quiet: true });
+  }, 10_000);
+  syncAttendance();
+}
+
+window.addEventListener('online', () => { syncAttendance(); refresh({ quiet: true }); });
+signIn();
+api('/me').then(start).catch(() => {});
