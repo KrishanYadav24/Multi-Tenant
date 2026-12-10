@@ -217,7 +217,7 @@ function reset() {
   clearInterval(clock);
   clearTimeout(refreshTimer);
   if (editor.open) editor.close();
-  Object.assign(state, { user: null, tab: 'exams', exam: null, hall: null, previousSeat: null, rosterFilter: '' });
+  Object.assign(state, { user: null, tab: 'exams', exam: null, hall: null, previousSeat: null, rosterFilter: '', invigilatorSnapshot: null });
   live = false;
   layout();
 }

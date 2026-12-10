@@ -258,14 +258,25 @@ function roster(exam, people) {
 
 export async function renderInvigilator() {
   const role = 'invigilator';
-  const exams = await api(rolePath(role));
+  const snapshot = state.invigilatorSnapshot ??= { exams: null, sheets: new Map() };
+  try {
+    snapshot.exams = await api(rolePath(role));
+  } catch (error) {
+    if (!(error instanceof TypeError) || !snapshot.exams) throw error;
+  }
+  const exams = snapshot.exams;
   const title = header('My invigilation duties', 'Open your assigned hall sheet to verify students and record booklets.');
   if (!exams.length) return [title, queueStatus(), h('section', { class: 'panel' },
     empty('No published duties', 'Published invigilation duties will appear here.'))].filter(Boolean);
   const current = exams.find((item) => item.id === state.exam) ?? exams[0];
   if (Date.now() < Number(current.reveal_at)) return [title, selector(exams, current), queueStatus(),
     h('section', { class: 'panel' }, empty('Hall assignment is under embargo', `The hall sheet opens ${date(current.reveal_at)} (${state.user.timezone}).`))].filter(Boolean);
-  const { exam, hall, people } = await api(rolePath(role, current.id));
+  try {
+    snapshot.sheets.set(current.id, await api(rolePath(role, current.id)));
+  } catch (error) {
+    if (!(error instanceof TypeError) || !snapshot.sheets.has(current.id)) throw error;
+  }
+  const { exam, hall, people } = snapshot.sheets.get(current.id);
   const present = people.filter((person) => person.status === 'PRESENT').length;
   const marked = people.filter((person) => person.status).length;
   return [title, selector(exams, current), queueStatus(),
