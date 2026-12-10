@@ -1,0 +1,12 @@
+{
+  auto_https disable_redirects
+}
+
+https://localhost:8443 {
+  tls internal {
+    protocols tls1.3 tls1.3
+  }
+  reverse_proxy app:3000 {
+    flush_interval -1
+  }
+}

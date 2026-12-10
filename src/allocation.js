@@ -2,7 +2,7 @@ import { audit } from './db.js';
 import { coordinates, findExam, findHall } from './configuration.js';
 import { assignDuties } from './duties.js';
 import { position, solveSeating, validatePlan } from './solver.js';
-import { code, integer, requireThat } from './validation.js';
+import { code, field, integer, requireThat } from './validation.js';
 
 function roster(tx, tenant, exam) {
   return tx.all(`SELECT n.reg_no, n.course_code, c.cohort, s.accessible
@@ -124,7 +124,7 @@ export async function overrideSeat(tx, user, id, input) {
   const exam = await findExam(tx, tenant, id);
   requireThat(['ALLOCATED', 'PUBLISHED'].includes(exam.state), 'This action requires an allocated or published exam.', 409);
   const reg = code(input.regNo, 'Registration number');
-  const hall = await findHall(tx, tenant, input.hallId);
+  const hall = await findHall(tx, tenant, field(input.hallId, 'Hall ID', 48));
   const seats = await usableSeats(tx, tenant, id);
   const current = await allocations(tx, tenant, id);
   requireThat(current.some((row) => row.reg_no === reg), 'Student is not seated in this exam.', 404);

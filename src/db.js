@@ -29,6 +29,8 @@ export async function openDatabase({
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      const { rows: [role] } = await client.query('SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user');
+      if (role.rolsuper || role.rolbypassrls) throw new Error('DATABASE_URL must use a PostgreSQL role subject to row-level security.');
       await client.query('SELECT pg_advisory_xact_lock(526019)');
       await client.query(schema);
       for (const table of scopedTables) {
