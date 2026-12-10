@@ -46,7 +46,7 @@ export async function renderStudent() {
         h('p', {}, `Report by ${date(exam.reporting_at)} (${state.user.timezone})`),
         link('Download seat slip', '/api' + rolePath(role, exam.id) + '/slip.pdf', 'primary')),
       h('section', { class: 'panel student-grid' },
-        h('div', { class: 'panel-heading' }, h('div', {}, h('h2', {}, 'Hall layout'), h('p', {}, 'Your seat is marked in green.'))),
+        h('div', { class: 'panel-heading' }, h('div', {}, h('h2', {}, 'Hall layout'), h('p', {}, 'Your seat is highlighted.'))),
         h('div', { class: 'chart-body' }, h('div', { class: 'front-label' }, 'Front of hall'),
           seatGrid(seat.rows, seat.columns, (row, col) => {
             const yours = row === seat.row_no && col === seat.col_no;
