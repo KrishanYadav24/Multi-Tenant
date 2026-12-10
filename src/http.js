@@ -16,6 +16,7 @@ const assets = new Map([
   ['/admin.js', ['../public/admin.js', 'text/javascript']],
   ['/views.js', ['../public/views.js', 'text/javascript']],
   ['/styles.css', ['../public/styles.css', 'text/css']],
+  ['/roster-example.csv', ['../public/roster-example.csv', 'text/csv']],
   ['/scanner.js', ['../node_modules/@zxing/browser/umd/zxing-browser.min.js', 'text/javascript']],
 ]);
 
