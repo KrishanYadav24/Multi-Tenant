@@ -24,7 +24,15 @@ npm run provision -- city-campus "City University" CONTROLLER Asia/Kolkata
 Remove-Item Env:EXAM_ADMIN_PASSWORD
 ```
 
+## Install Exam Desk as an app
+
+Open Exam Desk over HTTPS or on localhost. In Chrome or Edge, use the browser’s **Install app** command or the in-app button when it appears. On an iPhone or iPad, open the app in Safari and use **Share → Add to Home Screen**. Launch Exam Desk from the installed icon and sign in with your campus account.
+
 ## Run an exam
+
+On the controller’s **Exam sessions** page, select **Plan exam seating** to plan directly from course totals. Choose existing halls or enter how many new halls share a seat grid, add the student and accessible-place counts for each course, and choose or enter the invigilators for this session. Exam Desk generates seating and matches eligible invigilators. Review the seating chart and download **Seating CSV** before publishing. For new invigilators, use **Set password** in the Invigilators workspace if they need to sign in.
+
+Plans created from totals use generated candidate IDs. To use named student accounts and individual seat lookup, use **New roster session** and follow the roster workflow below.
 
 1. Add exam halls and mark individual seats as blocked. Mark wheelchair-accessible rooms and record their floor numbers.
 2. Create an exam session and select its halls, including reserve capacity.

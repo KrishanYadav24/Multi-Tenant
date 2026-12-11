@@ -10,6 +10,7 @@ let toastTimer;
 let refreshTimer;
 let live = false;
 let requestVersion = 0;
+let installPrompt;
 
 export function h(tag, options = {}, ...children) {
   const element = document.createElement(tag);
@@ -60,6 +61,19 @@ export function notify(message) {
 export const button = (label, callback, variant = 'secondary', options = {}) =>
   h('button', { type: 'button', class: `button ${variant}`, onclick: callback, ...options }, label);
 export const link = (label, url, variant = 'secondary') => h('a', { class: `button ${variant}`, href: url }, label);
+
+function installButton() {
+  return button('Install app', async () => {
+    const prompt = installPrompt;
+    installPrompt = null;
+    updateInstallButtons();
+    await prompt?.prompt();
+  }, 'small install-app', { hidden: !installPrompt });
+}
+
+function updateInstallButtons() {
+  for (const control of document.querySelectorAll('.install-app')) control.hidden = !installPrompt;
+}
 export const status = (value) => h('span', { class: `status s-${value.toLowerCase()}` },
   value[0] + value.slice(1).toLowerCase());
 
@@ -168,6 +182,7 @@ function layout() {
       h('div', { class: 'profile' }, h('span', { class: 'avatar' }, user.username.slice(0, 2)),
         h('div', {}, h('strong', {}, user.username), h('small', {}, label)))),
     h('div', { class: 'body' }, h('div', { class: 'topbar' }, h('span', {}, label + ' workspace'),
+      h('div', { class: 'actions' }, installButton(),
       button('Sign out', async () => {
         try {
           await api('/logout', { method: 'POST', body: {} });
@@ -176,7 +191,7 @@ function layout() {
           if (error.status === 401) reset();
           else notify(error.message);
         }
-      }, 'plain')),
+      }, 'plain'))),
       h('main', { id: 'workspace', tabindex: -1 }, h('p', { class: 'muted' }, 'Loading workspace…')))));
 }
 
@@ -208,7 +223,7 @@ function signIn() {
     h('div', { class: 'seat-motif', 'aria-hidden': 'true' }, Array.from({ length: 40 }, (_, index) =>
       h('span', { class: [6, 9, 20, 27, 33].includes(index) ? 'lit' : '' })))),
     h('div', { class: 'signin-panel' }, h('div', { class: 'signin-content' }, h('h2', {}, 'Sign in to Exam desk'),
-      h('p', {}, 'Use the campus credentials provided by your exam office.'), form))));
+      h('p', {}, 'Use the campus credentials provided by your exam office.'), form, installButton()))));
 }
 
 function reset() {
@@ -260,5 +275,14 @@ function start(user) {
 }
 
 window.addEventListener('online', () => { syncAttendance(); refresh({ quiet: true }); });
+window.addEventListener('beforeinstallprompt', (event) => {
+  event.preventDefault();
+  installPrompt = event;
+  updateInstallButtons();
+});
+window.addEventListener('appinstalled', () => {
+  installPrompt = null;
+  updateInstallButtons();
+});
 signIn();
 api('/me').then(start).catch(() => {});
