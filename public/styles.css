@@ -16,6 +16,17 @@
   background: var(--swiss-white);
 }
 
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --swiss-black: #f8f5ef;
+  --swiss-white: #151515;
+  --swiss-paper: #242321;
+  --swiss-grey: #9b9790;
+  --swiss-text: #cbc5bc;
+  --swiss-rule: #4c4842;
+  --swiss-hover: #ddd7cd;
+}
+
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; min-width: 280px; line-height: 1.6; }
 button, input, select { font: inherit; }
@@ -35,7 +46,8 @@ a:hover { text-decoration-color: var(--swiss-tan); }
 .brand { display: flex; gap: .75rem; align-items: center; font-size: 1.18rem; font-weight: 700; letter-spacing: -.03em; }
 .brand-mark { display: grid; place-items: center; width: 38px; height: 38px; flex: none; background: var(--swiss-black); color: var(--swiss-white); }
 .brand-mark svg, .nav-item svg, .sidebar-toggle svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.55; stroke-linecap: round; stroke-linejoin: round; }
-.signin { min-height: 100svh; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); }
+.signin { min-height: 100svh; position: relative; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); }
+.signin-theme { position: absolute; z-index: 1; top: clamp(1.4rem, 4vw, 2.75rem); right: var(--gutter); }
 .signin-art { display: grid; align-content: start; gap: clamp(2.75rem, 7.5vh, 6.5rem); padding: clamp(2rem, 6vw, 6rem); background: var(--swiss-paper); }
 .signin-art .brand { padding-top: 1rem; border-top: 2px solid var(--swiss-black); }
 .signin-copy h1 { font-size: clamp(2.6rem, 6vw, 5.75rem); letter-spacing: -.06em; line-height: 1.02; }
@@ -122,6 +134,8 @@ a:hover { text-decoration-color: var(--swiss-tan); }
 .button.danger { background: var(--swiss-paper); }
 .button.danger:hover { background: var(--swiss-black); }
 .button:disabled { background: var(--swiss-rule); border-color: var(--swiss-grey); color: var(--swiss-text); cursor: default; }
+.button.theme-toggle { width: 40px; min-height: 40px; padding: 0; }
+.theme-toggle svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 
 .panel, .metric { min-width: 0; border-top: 2px solid var(--swiss-black); }
 .metric { transition: border-color 200ms ease; }
@@ -168,25 +182,25 @@ td { min-width: 75px; }
   border: solid var(--seat-edge, var(--swiss-grey));
   border-width: var(--seat-width, 1px);
   background: var(--seat-fill, var(--swiss-white));
-  color: var(--swiss-black);
+  color: var(--seat-ink, var(--swiss-black));
   font-size: .75rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 button.seat { cursor: pointer; transition: background-color 200ms ease, border-color 200ms ease; }
-button.seat:hover:not(:disabled) { border-color: var(--swiss-black); background: var(--swiss-tan); }
+button.seat:hover:not(:disabled) { border-color: var(--swiss-black); background: var(--swiss-tan); color: #000000; }
 button.seat:disabled { cursor: default; }
 .seat.blocked { border-style: dashed; background: var(--swiss-rule); color: var(--swiss-text); }
 .seat.yours { border-color: var(--swiss-black); background: var(--swiss-black); color: var(--swiss-white); }
 
 /* Edge rules distinguish courses even where their seat fills match. */
 .course-0, .course-1, .course-2, .course-3, .course-4, .course-5, .course-6, .course-7 { --seat-edge: var(--swiss-black); }
-.course-0 { --seat-fill: var(--swiss-tan); --seat-width: 3px 1px 1px; }
+.course-0 { --seat-fill: var(--swiss-tan); --seat-ink: #000000; --seat-width: 3px 1px 1px; }
 .course-1 { --seat-fill: var(--swiss-paper); --seat-width: 1px 3px 1px 1px; }
 .course-2 { --seat-fill: var(--swiss-rule); --seat-width: 1px 1px 3px; }
 .course-3 { --seat-fill: var(--swiss-white); --seat-width: 1px 1px 1px 3px; }
 .course-4 { --seat-fill: var(--swiss-paper); --seat-width: 3px 1px 1px; }
-.course-5 { --seat-fill: var(--swiss-tan); --seat-width: 1px 1px 3px; }
+.course-5 { --seat-fill: var(--swiss-tan); --seat-ink: #000000; --seat-width: 1px 1px 3px; }
 .course-6 { --seat-fill: var(--swiss-white); --seat-width: 1px 3px 1px 1px; }
 .course-7 { --seat-fill: var(--swiss-rule); --seat-width: 1px 1px 1px 3px; }
 .legend { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin-top: .65rem; color: var(--swiss-text); font-size: .76rem; }

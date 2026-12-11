@@ -14,6 +14,7 @@ let live = false;
 let requestVersion = 0;
 let installPrompt;
 let sidebar;
+const themeKey = 'exam-desk:theme';
 
 export function h(tag, options = {}, ...children) {
   const element = document.createElement(tag);
@@ -159,6 +160,8 @@ const icons = {
   seat: 'M6 13V5h12v8M4 13h16v4H4zM6 17v3m12-3v3',
   rail: 'm14 6-6 6 6 6',
   chevron: 'm6 10 6 6 6-6',
+  moon: 'M20 15.1A8.5 8.5 0 0 1 8.9 4 8.5 8.5 0 1 0 20 15.1Z',
+  sun: 'M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4m0-14.2-1.4 1.4M6.3 17.7l-1.4 1.4M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
 };
 function icon(key) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -171,6 +174,36 @@ function icon(key) {
 }
 function brand() {
   return h('div', { class: 'brand' }, h('span', { class: 'brand-mark' }, icon('seat')), h('span', { class: 'brand-label' }, 'Exam desk'));
+}
+
+function updateThemeToggle(control) {
+  const dark = document.documentElement.dataset.theme === 'dark';
+  const label = dark ? 'Switch to light theme' : 'Switch to dark theme';
+  control.setAttribute('aria-label', label);
+  control.title = label;
+  control.replaceChildren(icon(dark ? 'sun' : 'moon'));
+}
+
+function applyTheme(theme) {
+  const root = document.documentElement;
+  root.dataset.theme = theme;
+  const background = getComputedStyle(root).getPropertyValue('--swiss-white').trim();
+  if (background) document.querySelector('meta[name="theme-color"]').content = background;
+  for (const control of document.querySelectorAll('.theme-toggle')) updateThemeToggle(control);
+}
+
+function themeToggle(placement = '') {
+  const control = h('button', { type: 'button', class: `button theme-toggle ${placement}`, onclick: () => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    applyTheme(next);
+    try {
+      localStorage.setItem(themeKey, next);
+    } catch {
+      // The active tab can still switch themes when storage is unavailable.
+    }
+  } });
+  updateThemeToggle(control);
+  return control;
 }
 
 function layout() {
@@ -197,7 +230,7 @@ function layout() {
   app.replaceChildren(h('div', { class: 'shell' },
     sidebar.element,
     h('div', { class: 'body' }, h('div', { class: 'topbar' }, h('span', {}, label + ' workspace'),
-      h('div', { class: 'actions' }, installButton(),
+      h('div', { class: 'actions' }, installButton(), themeToggle(),
       button('Sign out', async () => {
         try {
           await api('/logout', { method: 'POST', body: {} });
@@ -234,6 +267,7 @@ function signIn() {
     }
   });
   app.replaceChildren(h('main', { id: 'workspace', class: 'signin' },
+    themeToggle('signin-theme'),
     h('div', { class: 'signin-art' }, brand(), h('div', { class: 'signin-copy' },
       h('h1', {}, 'Campus exams,', h('br'), 'in one place.'),
       h('p', {}, 'Find your exam seat, manage hall assignments, or check in students.')),
@@ -301,5 +335,12 @@ window.addEventListener('appinstalled', () => {
   installPrompt = null;
   updateInstallButtons();
 });
+let initialTheme = 'light';
+try {
+  if (localStorage.getItem(themeKey) === 'dark') initialTheme = 'dark';
+} catch {
+  // Use the default theme when the browser blocks storage.
+}
+applyTheme(initialTheme);
 signIn();
 api('/me').then(start).catch(() => {});
