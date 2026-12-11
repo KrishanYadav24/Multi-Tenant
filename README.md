@@ -34,6 +34,8 @@ On the controller’s **Exam sessions** page, select **Plan exam seating** to pl
 
 Plans created from totals use generated candidate IDs. To use named student accounts and individual seat lookup, use **New roster session** and follow the roster workflow below.
 
+In each hall, students sharing a course or cohort must have at least one seat of separation horizontally, vertically, and diagonally. A chart created under the older rule can show a conflict notice. Use **Recalculate seating** to apply the current rule. Students with recorded attendance keep their assigned seats.
+
 1. Add exam halls and mark individual seats as blocked. Mark wheelchair-accessible rooms and record their floor numbers.
 2. Create an exam session and select its halls, including reserve capacity.
 3. Upload the roster from the session. Use the [CSV template](public/roster-example.csv) or the JSON format below.

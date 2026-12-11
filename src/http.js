@@ -5,7 +5,7 @@ import { openCache } from './cache.js';
 import { allow, identify, login, logout, passwordHash } from './auth.js';
 import { addInvigilator, createExam, listExams, listHalls, saveHall, setExamHalls, updateStaffPassword } from './configuration.js';
 import { prepareRoster, importRoster } from './roster.js';
-import { chart, complete, generate, overrideSeat, publish, restrictHall } from './allocation.js';
+import { chart, complete, generate, overrideSeat, publish, recalculate, restrictHall } from './allocation.js';
 import { createPlan, preparePlan } from './planner.js';
 import { hallSheet, invigilatorSessions, markAttendance, studentSeat, studentSessions } from './portals.js';
 import { attendanceReport, auditReport, auditRows, csv, seatingReport, seatSlip } from './reports.js';
@@ -16,6 +16,7 @@ const assets = new Map([
   ['/app.js', ['../public/app.js', 'text/javascript']],
   ['/admin.js', ['../public/admin.js', 'text/javascript']],
   ['/planner.js', ['../public/planner.js', 'text/javascript']],
+  ['/sidebar.js', ['../public/sidebar.js', 'text/javascript']],
   ['/views.js', ['../public/views.js', 'text/javascript']],
   ['/styles.css', ['../public/styles.css', 'text/css']],
   ['/manifest.webmanifest', ['../public/manifest.webmanifest', 'application/manifest+json']],
@@ -128,9 +129,9 @@ export async function createApplication({ database, cache, secureCookies = proce
   });
   add('GET', /^\/api\/admin\/exams\/([\w-]+)$/, 'admin',
     (ctx) => read(ctx, (tx) => chart(tx, ctx.user.tenant, ctx.args[0])));
-  add('POST', /^\/api\/admin\/exams\/([\w-]+)\/(generate|publish|complete|override)$/, 'admin', async (ctx) => {
+  add('POST', /^\/api\/admin\/exams\/([\w-]+)\/(generate|publish|complete|override|recalculate)$/, 'admin', async (ctx) => {
     const input = await body(ctx.request);
-    const operation = { generate, publish, complete, override: overrideSeat }[ctx.args[1]];
+    const operation = { generate, publish, complete, override: overrideSeat, recalculate }[ctx.args[1]];
     return write(ctx, (tx) => operation(tx, ctx.user, ctx.args[0], input));
   });
   add('POST', /^\/api\/admin\/exams\/([\w-]+)\/restrict\/([\w-]+)$/, 'admin', async (ctx) => {

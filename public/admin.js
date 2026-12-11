@@ -122,13 +122,12 @@ function examEditor(halls) {
   openEditor('Create exam session', `Enter dates and times in this device’s time zone (${zone}). Select reserve halls for emergency moves.`, [
     scheduleFields(),
     field('Duty reveal (minutes before reporting)', { name: 'revealMinutes', type: 'number', min: 0, max: 120, value: 15, required: true }),
-    check('Also block diagonal neighbors with the same course or cohort', { name: 'diagonals', checked: true }),
     hallChecks(halls),
   ], async (form) => {
     const formData = new FormData(form);
     const data = entries(form);
     const result = await post('/admin/exams', { ...scheduleInput(data), revealMinutes: data.revealMinutes,
-      hallIds: formData.getAll('hallIds'), diagonals: Boolean(data.diagonals) });
+      hallIds: formData.getAll('hallIds') });
     state.exam = result.id;
     state.hall = null;
     notify('Exam session created.');
@@ -152,16 +151,19 @@ function rosterEditor(exam) {
 
 function actionEditor(exam, action, dutyRatio = 30) {
   const options = {
-    generate: ['Generate seating', 'Check usable and accessible capacity, then build a validated seating plan.', 'Generate seating'],
+    generate: ['Generate seating', 'Keep students from the same course or cohort apart in every neighboring seat, including in front, behind, and diagonally.', 'Generate seating'],
     publish: ['Publish seating', 'Release student seat slips and assign eligible invigilators. Duty halls remain hidden until their release window.', 'Publish seating'],
     complete: ['Complete session', 'Close student lookup and invigilator attendance for this exam. Reports remain available.', 'Complete session'],
+    recalculate: ['Recalculate seating', 'Apply the separation rule to all eight neighboring seats. Students with recorded attendance keep their seats. Other assignments and invigilator duties may change.', 'Recalculate seating'],
   };
   const [title, description, label] = options[action];
   const fields = action === 'publish' ? [field('Students per invigilator', { name: 'ratio', type: 'number',
     required: true, min: 1, max: 300, value: dutyRatio })] : [];
   openEditor(title, description, fields, async (form) => {
     const result = await post(at(exam.id) + '/' + action, entries(form));
-    notify(action === 'generate' ? `Generated ${result.assigned} seat assignments.` : `Exam ${result.state.toLowerCase()}.`);
+    const message = action === 'generate' ? `Generated ${result.assigned} seat assignments.`
+      : action === 'recalculate' ? `Seating checked. ${result.moved} students moved.` : `Exam ${result.state.toLowerCase()}.`;
+    notify(message);
   }, label);
 }
 
@@ -248,11 +250,16 @@ function examView(overview, data) {
     h('div', { class: 'actions' },
       exam.state === 'DRAFT' ? button('Import roster', () => rosterEditor(exam)) : null,
       exam.state === 'DRAFT' ? button('Generate seating', () => actionEditor(exam, 'generate'), 'primary') : null,
-      exam.state === 'ALLOCATED' ? button('Publish seating', () => actionEditor(exam, 'publish', data.dutyRatio ?? 30), 'primary') : null,
+      exam.state === 'ALLOCATED' ? button('Publish seating', () => actionEditor(exam, 'publish', data.dutyRatio ?? 30), 'primary',
+        { disabled: data.separationConflicts > 0 }) : null,
       exam.state === 'PUBLISHED' ? button('Complete session', () => actionEditor(exam, 'complete')) : null));
   const marks = people.filter((person) => person.status).length;
+  const canRecalculate = ['ALLOCATED', 'PUBLISHED'].includes(exam.state);
   return [
     lead,
+    data.separationConflicts ? h('div', { class: 'seat-notice', role: 'status' },
+      h('span', {}, `${data.separationConflicts} neighboring seat ${data.separationConflicts === 1 ? 'pair shares' : 'pairs share'} a course or cohort.`),
+      canRecalculate ? button('Recalculate seating', () => actionEditor(exam, 'recalculate')) : null) : null,
     h('div', { class: 'metrics' }, metric('Enrolled students', record?.enrolled ?? 0, `${people.length} seats assigned`),
       metric('Selected halls', halls.filter((room) => !room.closed).length, `${data.seats.length} usable seats`),
       metric('Attendance marked', marks, `${people.filter((person) => person.status === 'PRESENT').length} students present`)),
@@ -263,7 +270,7 @@ function examView(overview, data) {
         await post(at(exam.id) + '/halls', { hallIds: new FormData(form).getAll('hallIds') }, 'PUT');
         notify('Hall selection saved.');
       }))) : hall ? chartView(data, hall) : null,
-    h('section', { class: 'panel panel-heading' }, h('div', {}, h('h2', {}, 'Reports'),
+    h('section', { class: 'panel panel-heading', id: 'exam-reports', tabindex: -1, 'aria-label': 'Exam reports' }, h('div', {}, h('h2', {}, 'Reports'),
       h('p', {}, 'Download attendance and audit history for this exam.')),
     h('div', { class: 'actions' }, exam.state !== 'DRAFT' ? link('Seating CSV', '/api' + at(exam.id) + '/seating.csv', 'small') : null,
       link('Attendance CSV', '/api' + at(exam.id) + '/attendance.csv', 'small'),

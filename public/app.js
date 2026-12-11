@@ -1,5 +1,7 @@
 import { renderAdmin } from './admin.js';
 import { renderInvigilator, renderStudent, syncAttendance } from './views.js';
+import { planEditor } from './planner.js';
+import { createSidebar } from './sidebar.js';
 
 export const state = { user: null, tab: 'exams', exam: null, hall: null };
 const app = document.querySelector('#app');
@@ -11,6 +13,7 @@ let refreshTimer;
 let live = false;
 let requestVersion = 0;
 let installPrompt;
+let sidebar;
 
 export function h(tag, options = {}, ...children) {
   const element = document.createElement(tag);
@@ -142,11 +145,11 @@ export function seatGrid(rows, columns, display) {
   return h('div', { class: 'grid-scroll' }, grid);
 }
 
-function navigate(tab) {
+async function navigate(tab) {
   state.tab = tab;
   state.hall = null;
-  layout();
-  refresh();
+  sidebar.setActive(tab);
+  await refresh();
 }
 
 const icons = {
@@ -154,6 +157,8 @@ const icons = {
   halls: 'M3 20h18M5 20V8l7-4 7 4v12M9 20v-6h6v6m-6-9h6',
   staff: 'M16 20v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m16 0v-2a4 4 0 0 0-3-4M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm6-7a4 4 0 0 1 0 7',
   seat: 'M6 13V5h12v8M4 13h16v4H4zM6 17v3m12-3v3',
+  rail: 'm14 6-6 6 6 6',
+  chevron: 'm6 10 6 6 6-6',
 };
 function icon(key) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -165,22 +170,32 @@ function icon(key) {
   return svg;
 }
 function brand() {
-  return h('div', { class: 'brand' }, h('span', { class: 'brand-mark' }, icon('seat')), h('span', {}, 'Exam desk'));
+  return h('div', { class: 'brand' }, h('span', { class: 'brand-mark' }, icon('seat')), h('span', { class: 'brand-label' }, 'Exam desk'));
 }
 
 function layout() {
+  sidebar?.destroy();
   const user = state.user;
   if (!user) return signIn();
-  const admin = user.role === 'admin';
   const label = { admin: 'Exam controller', student: 'Student', invigilator: 'Invigilator' }[user.role];
-  const nav = admin ? [['exams', 'Exam sessions'], ['halls', 'Exam halls'], ['staff', 'Invigilators']] : [['exams', user.role === 'student' ? 'My seat' : 'My duties']];
-  const items = nav.map(([key, text]) => h('button', { type: 'button', class: state.tab === key ? 'nav-item active' : 'nav-item',
-    'aria-current': state.tab === key ? 'page' : undefined, onclick: () => navigate(key) }, icon(key), h('span', {}, text)));
+  sidebar = createSidebar({ user, label, icon, brand, onNavigate: navigate,
+    onPlan: async () => {
+      try {
+        const [overview] = await Promise.all([api('/admin/overview'), navigate('exams')]);
+        if (state.user === user && state.tab === 'exams' && !editor.open) planEditor(overview);
+      } catch (error) {
+        notify(errorText(error));
+      }
+    },
+    onReports: async () => {
+      await navigate('exams');
+      const reports = document.querySelector('#exam-reports');
+      if (reports) reports.focus();
+      else notify('Create or select an exam session to view reports.');
+    },
+  });
   app.replaceChildren(h('div', { class: 'shell' },
-    h('aside', { class: 'sidebar' }, brand(), h('div', { class: 'campus' }, h('small', {}, 'CAMPUS'), h('strong', {}, user.campus)),
-      h('nav', { 'aria-label': 'Workspace' }, items),
-      h('div', { class: 'profile' }, h('span', { class: 'avatar' }, user.username.slice(0, 2)),
-        h('div', {}, h('strong', {}, user.username), h('small', {}, label)))),
+    sidebar.element,
     h('div', { class: 'body' }, h('div', { class: 'topbar' }, h('span', {}, label + ' workspace'),
       h('div', { class: 'actions' }, installButton(),
       button('Sign out', async () => {
@@ -193,6 +208,8 @@ function layout() {
         }
       }, 'plain'))),
       h('main', { id: 'workspace', tabindex: -1 }, h('p', { class: 'muted' }, 'Loading workspace…')))));
+  sidebar.mount();
+  sidebar.setActive(state.tab);
 }
 
 function signIn() {

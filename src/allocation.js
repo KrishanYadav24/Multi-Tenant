@@ -1,7 +1,7 @@
 import { audit } from './db.js';
 import { coordinates, findExam, findHall } from './configuration.js';
 import { assignDuties } from './duties.js';
-import { position, solveSeating, validatePlan } from './solver.js';
+import { countSeparationConflicts, position, solveSeating, validatePlan } from './solver.js';
 import { code, field, integer, requireThat } from './validation.js';
 
 function roster(tx, tenant, exam) {
@@ -28,6 +28,20 @@ function allocations(tx, tenant, exam) {
 
 const chartChanges = (rows) => rows.map(({ reg_no, hall_id, row_no, col_no }) => [reg_no, hall_id, row_no, col_no]);
 
+function withCourses(placements, students) {
+  const byRegistration = new Map(students.map((student) => [student.reg_no, student]));
+  return placements.map((placement) => ({ ...placement, ...byRegistration.get(placement.reg_no) }));
+}
+
+async function insertAllocations(tx, tenant, exam, plan) {
+  const at = Date.now();
+  for (let start = 0; start < plan.length; start += 350) {
+    const batch = plan.slice(start, start + 350);
+    const values = batch.flatMap((entry) => [tenant, exam, entry.reg_no, entry.hall_id, entry.row_no, entry.col_no, at]);
+    await tx.run(`INSERT INTO allocations VALUES ${batch.map(() => '(?, ?, ?, ?, ?, ?, ?)').join(', ')}`, ...values);
+  }
+}
+
 export async function generate(tx, user, id) {
   const tenant = user.tenant;
   const exam = await findExam(tx, tenant, id);
@@ -43,13 +57,8 @@ export async function generate(tx, user, id) {
   const students = await roster(tx, tenant, id);
   requireThat(students.length, 'Import enrollments before generating seating.', 409);
   const seats = await usableSeats(tx, tenant, id);
-  const plan = solveSeating({ students, seats, diagonals: Boolean(exam.diagonals) });
-  const at = Date.now();
-  for (let start = 0; start < plan.length; start += 350) {
-    const batch = plan.slice(start, start + 350);
-    const values = batch.flatMap((entry) => [tenant, id, entry.reg_no, entry.hall_id, entry.row_no, entry.col_no, at]);
-    await tx.run(`INSERT INTO allocations VALUES ${batch.map(() => '(?, ?, ?, ?, ?, ?, ?)').join(', ')}`, ...values);
-  }
+  const plan = solveSeating({ students, seats });
+  await insertAllocations(tx, tenant, id, plan);
   await tx.run("UPDATE exams SET state = 'ALLOCATED', revision = revision + 1 WHERE tenant_id = ? AND id = ?", tenant, id);
   await audit(tx, tenant, user.username, 'SEATING_GENERATED', id, { seats: chartChanges(plan) });
   return { assigned: plan.length, state: 'ALLOCATED' };
@@ -59,6 +68,8 @@ export async function publish(tx, user, id, input) {
   const tenant = user.tenant;
   const exam = await findExam(tx, tenant, id);
   requireThat(exam.state === 'ALLOCATED', 'Generate a seating plan before publishing.', 409);
+  const existing = withCourses(await allocations(tx, tenant, id), await roster(tx, tenant, id));
+  requireThat(!countSeparationConflicts(existing), 'Recalculate seating to apply the separation rule before publishing.', 409);
   const settings = await tx.get('SELECT ratio FROM duty_settings WHERE tenant_id = ? AND exam_id = ?', tenant, id);
   const ratio = integer(input.ratio ?? settings?.ratio ?? 30, 'Students per invigilator', 1, 300);
   const duties = await assignDuties(tx, user, exam, ratio);
@@ -78,18 +89,47 @@ export async function complete(tx, user, id) {
   return { state: 'COMPLETED' };
 }
 
-async function writeMoves(tx, user, exam, moves, event, detail) {
+async function finishMoves(tx, user, exam, moves, event, detail) {
   const { tenant, username } = user;
-  const now = Date.now();
-  for (const row of moves) {
-    await tx.run(`UPDATE allocations SET hall_id = ?, row_no = ?, col_no = ?, allocated_at = ?
-      WHERE tenant_id = ? AND exam_id = ? AND reg_no = ?`, row.hall_id, row.row_no, row.col_no, now, tenant, exam.id, row.reg_no);
-  }
   const settings = await tx.get('SELECT ratio FROM duty_settings WHERE tenant_id = ? AND exam_id = ?', tenant, exam.id);
   if (settings) await assignDuties(tx, user, exam, settings.ratio);
   await tx.run('UPDATE exams SET state = ?, revision = revision + 1 WHERE tenant_id = ? AND id = ?', exam.state, tenant, exam.id);
   await audit(tx, tenant, username, event, exam.id, { ...detail, seats: chartChanges(moves) });
   return { moved: moves.length, state: exam.state };
+}
+
+async function writeMoves(tx, user, exam, moves, event, detail) {
+  const now = Date.now();
+  for (const row of moves) {
+    await tx.run(`UPDATE allocations SET hall_id = ?, row_no = ?, col_no = ?, allocated_at = ?
+      WHERE tenant_id = ? AND exam_id = ? AND reg_no = ?`, row.hall_id, row.row_no, row.col_no, now, user.tenant, exam.id, row.reg_no);
+  }
+  return finishMoves(tx, user, exam, moves, event, detail);
+}
+
+export async function recalculate(tx, user, id) {
+  const { tenant } = user;
+  const exam = await findExam(tx, tenant, id);
+  requireThat(['ALLOCATED', 'PUBLISHED'].includes(exam.state), 'This action requires an allocated or published exam.', 409);
+  const current = await allocations(tx, tenant, id);
+  const students = await roster(tx, tenant, id);
+  const conflicts = countSeparationConflicts(withCourses(current, students));
+  if (!conflicts) return { moved: 0, state: exam.state };
+  const recorded = new Set((await tx.all('SELECT reg_no FROM attendance WHERE tenant_id = ? AND exam_id = ?', tenant, id))
+    .map((row) => row.reg_no));
+  const seats = await usableSeats(tx, tenant, id);
+  const plan = solveSeating({ students, seats, fixed: current.filter((row) => recorded.has(row.reg_no)) });
+  const original = new Map(current.map((row) => [row.reg_no, position(row)]));
+  const moves = plan.filter((row) => position(row) !== original.get(row.reg_no));
+
+  // Clear only moving assignments before inserting them, so a swap can reuse both old coordinates.
+  for (let start = 0; start < moves.length; start += 350) {
+    const batch = moves.slice(start, start + 350);
+    await tx.run(`DELETE FROM allocations WHERE tenant_id = ? AND exam_id = ? AND reg_no IN (${batch.map(() => '?').join(', ')})`,
+      tenant, id, ...batch.map((row) => row.reg_no));
+  }
+  await insertAllocations(tx, tenant, id, moves);
+  return finishMoves(tx, user, exam, moves, 'SEATING_RECALCULATED', { resolvedConflicts: conflicts });
 }
 
 export async function restrictHall(tx, user, id, hallId, input) {
@@ -114,7 +154,7 @@ export async function restrictHall(tx, user, id, hallId, input) {
   const valid = new Set(seats.map(position));
   const fixed = (await allocations(tx, tenant, id)).filter((row) => valid.has(position(row)));
   const retained = new Set(fixed.map((row) => row.reg_no));
-  const plan = solveSeating({ students, seats, fixed, diagonals: Boolean(exam.diagonals), budgetMs: 1400 });
+  const plan = solveSeating({ students, seats, fixed, budgetMs: 1400 });
   return writeMoves(tx, user, exam, plan.filter((row) => !retained.has(row.reg_no)),
     input.close === true ? 'HALL_CLOSED' : 'SEATS_BLOCKED', { hall: hallId, blocked });
 }
@@ -132,7 +172,7 @@ export async function overrideSeat(tx, user, id, input) {
     row_no: integer(input.row, 'Row', 1, hall.rows), col_no: integer(input.column, 'Column', 1, hall.columns) };
   const students = await roster(tx, tenant, id);
   try {
-    validatePlan(students, seats, [...current.filter((row) => row.reg_no !== reg), target], Boolean(exam.diagonals));
+    validatePlan(students, seats, [...current.filter((row) => row.reg_no !== reg), target]);
   } catch (error) {
     requireThat(false, error.message, 409);
   }
@@ -156,5 +196,6 @@ export async function chart(tx, tenant, id) {
     JOIN invigilators i ON i.tenant_id = d.tenant_id AND i.staff_code = d.staff_code
     WHERE d.tenant_id = ? AND d.exam_id = ? ORDER BY i.name`, tenant, id);
   const settings = await tx.get('SELECT ratio FROM duty_settings WHERE tenant_id = ? AND exam_id = ?', tenant, id);
-  return { exam, halls, seats, people, duties, dutyRatio: settings?.ratio ?? null };
+  return { exam, halls, seats, people, duties, dutyRatio: settings?.ratio ?? null,
+    separationConflicts: countSeparationConflicts(people) };
 }
