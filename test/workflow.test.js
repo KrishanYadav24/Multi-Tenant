@@ -83,6 +83,7 @@ test('tenant isolation, import, publishing, attendance, emergency moves and repo
   await read(publicPath, student, 403);
   await send(path + '/publish', {});
   const before = await read(path);
+  assert.equal(before.separationConflicts, 0);
   const assigned = before.duties.find((duty) => duty.hall_id === main.id);
   assert.ok(assigned);
   assert.notEqual(assigned.staff_code, 'I2');
@@ -102,6 +103,17 @@ test('tenant isolation, import, publishing, attendance, emergency moves and repo
   await send(dutyPath + '/attendance', { registration: seat.ticket, status: 'PRESENT', barcode: 'BOOK-A1' }, invigilator);
   await send(dutyPath + '/attendance', { registration: 'R2', status: 'PRESENT', barcode: 'BOOK-A1' }, invigilator, 409);
   assert.equal((await read(dutyPath, invigilator)).people.find((row) => row.reg_no === 'R2').status, null);
+  const adjacent = { row: seat.seat.row_no + 1, column: seat.seat.col_no };
+  await send(path + '/override', { regNo: 'R3', hallId: main.id, ...adjacent }, admin, 409);
+  await database.transaction(tenant.id, (tx) => tx.run(`UPDATE allocations SET row_no = ?, col_no = ?
+    WHERE tenant_id = ? AND exam_id = ? AND reg_no = 'R3'`, adjacent.row, adjacent.column, tenant.id, exam.id));
+  assert.equal((await read(path)).separationConflicts, 1);
+  assert.ok((await send(path + '/recalculate', {})).data.moved > 0);
+  const corrected = await read(path);
+  assert.equal(corrected.separationConflicts, 0);
+  assert.deepEqual(where(corrected.people.find((row) => row.reg_no === 'R1')), [main.id, seat.seat.row_no, seat.seat.col_no]);
+  assert.equal(corrected.people.find((row) => row.reg_no === 'R1').barcode, 'BOOK-A1');
+  assert.equal((await send(path + '/recalculate', {})).data.moved, 0);
   const { data: overridden } = await send(path + '/override', { regNo: 'R4', hallId: reserve.id, row: 1, column: 1 });
   assert.equal(overridden.moved, 1);
   const fixed = (await read(path)).people.find((row) => row.reg_no === 'R4');
@@ -127,6 +139,7 @@ test('tenant isolation, import, publishing, attendance, emergency moves and repo
   const audit = await read('/admin/reports/audit.csv?exam=' + exam.id);
   assert.match(audit, /HALL_CLOSED/);
   assert.match(audit, /SEAT_OVERRIDDEN/);
+  assert.match(audit, /SEATING_RECALCULATED/);
   assert.ok((await read('/admin/reports/audit.pdf?exam=' + exam.id)).startsWith('%PDF'));
   await assert.rejects(() => database.transaction(tenant.id,
     (tx) => tx.run('DELETE FROM audit WHERE tenant_id = ?', tenant.id)), /append-only/);

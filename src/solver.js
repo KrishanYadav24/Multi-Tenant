@@ -3,10 +3,11 @@ import { requireThat, HttpError } from './validation.js';
 
 export const position = (seat) => `${seat.hall_id}:${seat.row_no}:${seat.col_no}`;
 
-function graphFor(seats, diagonals) {
+const neighborOffsets = [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]];
+
+function graphFor(seats) {
   const locations = new Map(seats.map((seat, index) => [position(seat), index]));
-  const offsets = diagonals ? [[0, -1], [0, 1], [-1, -1], [-1, 1], [1, -1], [1, 1]] : [[0, -1], [0, 1]];
-  const neighbors = seats.map(({ hall_id, row_no, col_no }) => offsets
+  const neighbors = seats.map(({ hall_id, row_no, col_no }) => neighborOffsets
     .map(([row, column]) => locations.get(position({ hall_id, row_no: row_no + row, col_no: col_no + column })))
     .filter((index) => index !== undefined));
   return { locations, neighbors };
@@ -16,7 +17,13 @@ function compatible(a, b) {
   return !b || (a.course_code !== b.course_code && (!a.cohort || a.cohort !== b.cohort));
 }
 
-export function validatePlan(students, seats, assignments, diagonals, graph = graphFor(seats, diagonals)) {
+export function countSeparationConflicts(placements) {
+  const { neighbors } = graphFor(placements);
+  return neighbors.reduce((count, adjacent, index) => count + adjacent.filter((near) =>
+    near > index && !compatible(placements[index], placements[near])).length, 0);
+}
+
+export function validatePlan(students, seats, assignments, graph = graphFor(seats)) {
   const candidates = new Map(students.map((student) => [student.reg_no, student]));
   const occupied = Array(seats.length);
   requireThat(assignments.length === students.length, 'Seating plan does not cover every student.', 500);
@@ -42,8 +49,8 @@ function shuffle(items, seed) {
   return result;
 }
 
-export function solveSeating({ students, seats, fixed = [], diagonals = true, budgetMs = 3500 }) {
-  const graph = graphFor(seats, diagonals);
+export function solveSeating({ students, seats, fixed = [], budgetMs = 3500 }) {
+  const graph = graphFor(seats);
   const people = new Map(students.map((student) => [student.reg_no, student]));
   const occupied = Array(seats.length);
   const locked = new Set();
@@ -51,7 +58,10 @@ export function solveSeating({ students, seats, fixed = [], diagonals = true, bu
   for (const placement of fixed) {
     const index = graph.locations.get(position(placement));
     const student = people.get(placement.reg_no);
-    requireThat(index !== undefined && student && !occupied[index], 'A retained seat is invalid.', 500);
+    requireThat(index !== undefined && student && !locked.has(placement.reg_no) && !occupied[index], 'A retained seat is invalid.', 500);
+    requireThat(!student.accessible || seats[index].accessible, 'A retained seat is not accessible.', 409);
+    requireThat(graph.neighbors[index].every((near) => compatible(student, occupied[near])),
+      'Seats that must stay fixed contain a course or cohort conflict. Those seats need to be reviewed before generating a plan.', 409);
     occupied[index] = student;
     occupiedHalls.add(placement.hall_id);
     locked.add(student.reg_no);
@@ -79,16 +89,17 @@ export function solveSeating({ students, seats, fixed = [], diagonals = true, bu
     && graph.neighbors[index].every((near) => compatible(student, placed[near]));
   const resultFor = (placed) => {
     const assignments = placed.flatMap((student, index) => student ? [{ ...seats[index], reg_no: student.reg_no }] : []);
-    validatePlan(students, seats, assignments, diagonals, graph);
+    validatePlan(students, seats, assignments, graph);
     return assignments;
   };
 
+  const parity = (index) => (seats[index].row_no % 2) * 2 + seats[index].col_no % 2;
   for (let attempt = 0; attempt < 20 && performance.now() < deadline; attempt++) {
     const placed = occupied.slice();
     const halls = attempt < 4 ? byHall : shuffle(byHall, attempt * 71);
     const order = halls.flatMap((hall) => {
       if (attempt === 0) return hall;
-      if (attempt < 4) return [...hall].sort((a, b) => (seats[a].col_no % 2) - (seats[b].col_no % 2));
+      if (attempt < 4) return [...hall].sort((a, b) => (parity(a) + attempt - 1) % 4 - (parity(b) + attempt - 1) % 4);
       return shuffle(hall, attempt + hall[0]);
     });
     const candidates = attempt % 3 === 0 ? ranked : shuffle(ranked, attempt * 13)

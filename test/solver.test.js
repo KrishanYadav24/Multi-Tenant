@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { matchDuties } from '../src/duties.js';
-import { solveSeating, validatePlan } from '../src/solver.js';
+import { countSeparationConflicts, solveSeating, validatePlan } from '../src/solver.js';
 
 const seat = (hall_id, row_no, col_no, accessible = 0) => ({ hall_id, row_no, col_no, accessible });
 const person = (reg_no, course_code, cohort = '', accessible = 0) => ({ reg_no, course_code, cohort, accessible });
@@ -12,11 +12,26 @@ test('reports both general and accessible capacity deficits', () => {
     { status: 409, details: { totalDeficit: 1, accessibleDeficit: 2 } });
 });
 
-test('separates restricted cohorts on diagonal seats and supports exam-specific rules', () => {
-  const students = [person('A', 'CS', 'Y1'), person('B', 'MA', 'Y1')];
-  const seats = [seat('H', 1, 1), seat('H', 2, 2)];
-  assert.throws(() => solveSeating({ students, seats }), { status: 409 });
-  assert.equal(solveSeating({ students, seats, diagonals: false }).length, 2);
+test('blocks every neighboring seat for a shared course or cohort', () => {
+  const center = seat('H', 2, 2);
+  const candidates = [person('A', 'CS', 'Y1'), person('B', 'CS'), person('C', 'MA', 'Y1'), person('D', 'MA', 'Y2')];
+  for (let row = 1; row <= 3; row++) {
+    for (let column = 1; column <= 3; column++) {
+      if (row === 2 && column === 2) continue;
+      const neighbor = seat('H', row, column);
+      for (const second of candidates.slice(1, 3)) {
+        const students = [candidates[0], second];
+        const seats = [center, neighbor];
+        const placements = seats.map((item, index) => ({ ...item, ...students[index] }));
+        assert.throws(() => solveSeating({ students, seats }), { status: 409 });
+        assert.throws(() => validatePlan(students, seats, placements), /shared course or cohort/);
+        assert.equal(countSeparationConflicts(placements), 1);
+      }
+      assert.equal(solveSeating({ students: [candidates[0], candidates[3]], seats: [center, neighbor] }).length, 2);
+    }
+  }
+  assert.equal(solveSeating({ students: candidates.slice(0, 2), seats: [center, seat('H', 4, 2)] }).length, 2);
+  assert.equal(solveSeating({ students: candidates.slice(0, 2), seats: [center, seat('Other', 2, 2)] }).length, 2);
 });
 
 test('validates and allocates 5,000 synthetic students across 100 halls', () => {
@@ -26,7 +41,7 @@ test('validates and allocates 5,000 synthetic students across 100 halls', () => 
     person(String(index), String(index % 24), String(index % 12), Number(index < 100)));
   const plan = solveSeating({ students, seats });
   assert.equal(plan.length, 5000);
-  validatePlan(students, seats, plan, true);
+  validatePlan(students, seats, plan);
 });
 
 test('staff matching backtracks when a hall has only one eligible invigilator', () => {

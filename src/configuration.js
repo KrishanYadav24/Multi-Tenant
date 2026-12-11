@@ -96,9 +96,8 @@ export async function createExam(tx, user, input, id = randomUUID()) {
   const report = input.reportingAt ? timestamp(input.reportingAt, 'Reporting time') : start;
   requireThat(end > start && report <= start, 'Reporting must be at or before start, and end must follow start.');
   const reveal = integer(input.revealMinutes ?? 15, 'Reveal window', 0, 120);
-  const diagonals = flag(input.diagonals ?? true, 'Diagonal constraints');
   await tx.run('INSERT INTO exams VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    tenant, id, title, start, end, report, reveal, diagonals, 'DRAFT', 0);
+    tenant, id, title, start, end, report, reveal, 1, 'DRAFT', 0);
   await setExamHalls(tx, user, id, input.hallIds);
   return { id };
 }

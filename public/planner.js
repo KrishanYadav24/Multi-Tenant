@@ -88,7 +88,7 @@ export function planEditor(overview) {
           `${hall.building} · ${hall.room} · ${hall.rows * hall.columns - hall.blocked.length} usable seats`,
           { name: 'hallIds', value: hall.id }))) : null,
         newCount, newFields),
-      section('Courses', h('p', { class: 'muted' }, 'Course totals generate candidate IDs for the seating plan. Use a roster import to give individual students online access.'), courses.nodes),
+      section('Courses', h('p', { class: 'muted' }, 'The planner keeps students from the same course or cohort apart on all eight sides. Course totals generate candidate IDs. Use a roster import for individual student access.'), courses.nodes),
       section('Invigilators',
         overview.staff.length ? h('div', { class: 'checks' }, overview.staff.map((person) =>
           check(`${person.staff_code} · ${person.name}`, { name: 'staffCodes', value: person.staff_code }))) : null,

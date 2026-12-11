@@ -89,7 +89,7 @@ export async function createPlan(tx, user, plan) {
     }
   }
 
-  const { id } = await createExam(tx, user, { ...plan.exam, hallIds, diagonals: true }, plan.id);
+  const { id } = await createExam(tx, user, { ...plan.exam, hallIds }, plan.id);
   for (const course of plan.courses) {
     await tx.run(`INSERT INTO courses VALUES (?, ?, ?, ?) ON CONFLICT (tenant_id, code) DO NOTHING`,
       tenant, course.code, course.title, '');
