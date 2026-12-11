@@ -3,19 +3,24 @@ import { readFile } from 'node:fs/promises';
 import { openDatabase } from './db.js';
 import { openCache } from './cache.js';
 import { allow, identify, login, logout, passwordHash } from './auth.js';
-import { addInvigilator, createExam, listExams, listHalls, saveHall, setExamHalls } from './configuration.js';
+import { addInvigilator, createExam, listExams, listHalls, saveHall, setExamHalls, updateStaffPassword } from './configuration.js';
 import { prepareRoster, importRoster } from './roster.js';
 import { chart, complete, generate, overrideSeat, publish, restrictHall } from './allocation.js';
+import { createPlan, preparePlan } from './planner.js';
 import { hallSheet, invigilatorSessions, markAttendance, studentSeat, studentSessions } from './portals.js';
-import { attendanceReport, auditReport, auditRows, csv, seatSlip } from './reports.js';
+import { attendanceReport, auditReport, auditRows, csv, seatingReport, seatSlip } from './reports.js';
 import { HttpError, record, requireThat } from './validation.js';
 
 const assets = new Map([
   ['/', ['../public/index.html', 'text/html']],
   ['/app.js', ['../public/app.js', 'text/javascript']],
   ['/admin.js', ['../public/admin.js', 'text/javascript']],
+  ['/planner.js', ['../public/planner.js', 'text/javascript']],
   ['/views.js', ['../public/views.js', 'text/javascript']],
   ['/styles.css', ['../public/styles.css', 'text/css']],
+  ['/manifest.webmanifest', ['../public/manifest.webmanifest', 'application/manifest+json']],
+  ['/icon-192.png', ['../public/icon-192.png', 'image/png']],
+  ['/icon-512.png', ['../public/icon-512.png', 'image/png']],
   ['/roster-example.csv', ['../public/roster-example.csv', 'text/csv']],
   ['/scanner.js', ['../node_modules/@zxing/browser/umd/zxing-browser.min.js', 'text/javascript']],
 ]);
@@ -98,6 +103,10 @@ export async function createApplication({ database, cache, secureCookies = proce
     const input = await body(ctx.request);
     return write(ctx, (tx) => createExam(tx, ctx.user, input));
   });
+  add('POST', /^\/api\/admin\/plans$/, 'admin', async (ctx) => {
+    const plan = preparePlan(await body(ctx.request));
+    return write(ctx, (tx) => createPlan(tx, ctx.user, plan));
+  });
   add('PUT', /^\/api\/admin\/exams\/([\w-]+)\/halls$/, 'admin', async (ctx) => {
     const { hallIds } = await body(ctx.request);
     return write(ctx, (tx) => setExamHalls(tx, ctx.user, ctx.args[0], hallIds));
@@ -111,6 +120,11 @@ export async function createApplication({ database, cache, secureCookies = proce
     const input = await body(ctx.request);
     const hash = await passwordHash(input.password);
     return write(ctx, (tx) => addInvigilator(tx, ctx.user, input, hash));
+  });
+  add('PUT', /^\/api\/admin\/staff\/([\w.-]+)\/password$/, 'admin', async (ctx) => {
+    const input = await body(ctx.request);
+    const hash = await passwordHash(input.password);
+    return write(ctx, (tx) => updateStaffPassword(tx, ctx.user, ctx.args[0], hash));
   });
   add('GET', /^\/api\/admin\/exams\/([\w-]+)$/, 'admin',
     (ctx) => read(ctx, (tx) => chart(tx, ctx.user.tenant, ctx.args[0])));
@@ -139,6 +153,10 @@ export async function createApplication({ database, cache, secureCookies = proce
     const report = attendanceReport(data, ctx.user);
     download(ctx.response, report.content, 'text/csv; charset=utf-8', 'exam-attendance.csv',
       report.signature ? { 'X-Report-Signature': `sha256=${report.signature}` } : undefined);
+  });
+  add('GET', /^\/api\/admin\/exams\/([\w-]+)\/seating\.csv$/, 'admin', async (ctx) => {
+    const data = await read(ctx, (tx) => chart(tx, ctx.user.tenant, ctx.args[0]));
+    download(ctx.response, seatingReport(data), 'text/csv; charset=utf-8', 'exam-seating.csv');
   });
 
   add('GET', /^\/api\/student\/exams$/, 'student', (ctx) => read(ctx, (tx) => studentSessions(tx, ctx.user)));
@@ -169,7 +187,7 @@ export async function createApplication({ database, cache, secureCookies = proce
       if (asset) {
         const [file, mime] = asset;
         const payload = await readFile(new URL(file, import.meta.url));
-        response.writeHead(200, { 'Content-Type': `${mime}; charset=utf-8` });
+        response.writeHead(200, { 'Content-Type': mime.startsWith('image/') ? mime : `${mime}; charset=utf-8` });
         response.end(payload);
         return;
       }

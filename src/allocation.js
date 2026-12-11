@@ -59,9 +59,11 @@ export async function publish(tx, user, id, input) {
   const tenant = user.tenant;
   const exam = await findExam(tx, tenant, id);
   requireThat(exam.state === 'ALLOCATED', 'Generate a seating plan before publishing.', 409);
-  const ratio = integer(input.ratio ?? 30, 'Students per invigilator', 1, 300);
+  const settings = await tx.get('SELECT ratio FROM duty_settings WHERE tenant_id = ? AND exam_id = ?', tenant, id);
+  const ratio = integer(input.ratio ?? settings?.ratio ?? 30, 'Students per invigilator', 1, 300);
   const duties = await assignDuties(tx, user, exam, ratio);
-  await tx.run('INSERT INTO duty_settings VALUES (?, ?, ?)', tenant, id, ratio);
+  await tx.run(`INSERT INTO duty_settings VALUES (?, ?, ?) ON CONFLICT (tenant_id, exam_id)
+    DO UPDATE SET ratio = excluded.ratio`, tenant, id, ratio);
   await tx.run("UPDATE exams SET state = 'PUBLISHED', revision = revision + 1 WHERE tenant_id = ? AND id = ?", tenant, id);
   await audit(tx, tenant, user.username, 'EXAM_PUBLISHED', id, { duties });
   return { state: 'PUBLISHED', duties };
@@ -83,10 +85,8 @@ async function writeMoves(tx, user, exam, moves, event, detail) {
     await tx.run(`UPDATE allocations SET hall_id = ?, row_no = ?, col_no = ?, allocated_at = ?
       WHERE tenant_id = ? AND exam_id = ? AND reg_no = ?`, row.hall_id, row.row_no, row.col_no, now, tenant, exam.id, row.reg_no);
   }
-  if (exam.state === 'PUBLISHED') {
-    const { ratio } = await tx.get('SELECT ratio FROM duty_settings WHERE tenant_id = ? AND exam_id = ?', tenant, exam.id);
-    await assignDuties(tx, user, exam, ratio);
-  }
+  const settings = await tx.get('SELECT ratio FROM duty_settings WHERE tenant_id = ? AND exam_id = ?', tenant, exam.id);
+  if (settings) await assignDuties(tx, user, exam, settings.ratio);
   await tx.run('UPDATE exams SET state = ?, revision = revision + 1 WHERE tenant_id = ? AND id = ?', exam.state, tenant, exam.id);
   await audit(tx, tenant, username, event, exam.id, { ...detail, seats: chartChanges(moves) });
   return { moved: moves.length, state: exam.state };
@@ -155,5 +155,6 @@ export async function chart(tx, tenant, id) {
   const duties = await tx.all(`SELECT d.hall_id, i.staff_code, i.name FROM duties d
     JOIN invigilators i ON i.tenant_id = d.tenant_id AND i.staff_code = d.staff_code
     WHERE d.tenant_id = ? AND d.exam_id = ? ORDER BY i.name`, tenant, id);
-  return { exam, halls, seats, people, duties };
+  const settings = await tx.get('SELECT ratio FROM duty_settings WHERE tenant_id = ? AND exam_id = ?', tenant, id);
+  return { exam, halls, seats, people, duties, dutyRatio: settings?.ratio ?? null };
 }

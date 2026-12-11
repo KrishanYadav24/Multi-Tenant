@@ -79,3 +79,17 @@ export function attendanceReport(data, user) {
   const signature = key ? createHmac('sha256', key).update(content).digest('hex') : undefined;
   return { content, signature };
 }
+
+export function seatingReport({ halls, people, duties }) {
+  const rooms = new Map(halls.map((hall) => [hall.id, hall]));
+  const staff = Map.groupBy(duties, (person) => person.hall_id);
+  return csv([
+    ['Candidate ID', 'Candidate', 'Course', 'Building', 'Hall', 'Floor', 'Row', 'Seat', 'Invigilators'],
+    ...people.map((person) => {
+      const hall = rooms.get(person.hall_id);
+      const invigilators = (staff.get(hall.id) ?? []).map(({ staff_code, name }) => `${staff_code} ${name}`).join(', ');
+      return [person.reg_no, person.name, person.course_code, hall.building, hall.room, hall.floor,
+        person.row_no, person.col_no, invigilators];
+    }),
+  ]);
+}

@@ -53,9 +53,11 @@ export async function assignDuties(tx, user, exam, ratio) {
     AND NOT EXISTS (SELECT 1 FROM duties d JOIN exams e ON e.tenant_id = d.tenant_id AND e.id = d.exam_id
       WHERE d.tenant_id = i.tenant_id AND d.staff_code = i.staff_code AND d.exam_id <> ?
       AND e.reporting_at < ? AND e.ends_at > ?)`, tenant, exam.id, exam.id, exam.ends_at, exam.reporting_at);
+  const selected = new Set((await tx.all('SELECT staff_code FROM exam_invigilators WHERE tenant_id = ? AND exam_id = ?',
+    tenant, exam.id)).map((person) => person.staff_code));
   const conflicts = Map.groupBy(await tx.all('SELECT staff_code, course_code FROM invigilator_courses WHERE tenant_id = ?', tenant),
     (row) => row.staff_code);
-  const candidates = staff.map((person) => ({ ...person,
+  const candidates = staff.filter((person) => !selected.size || selected.has(person.staff_code)).map((person) => ({ ...person,
     courses: (conflicts.get(person.staff_code) ?? []).map((row) => row.course_code) }));
   const previous = await tx.all('SELECT hall_id, staff_code FROM duties WHERE tenant_id = ? AND exam_id = ?', tenant, exam.id);
   const duties = matchDuties(placements, candidates, ratio, previous);

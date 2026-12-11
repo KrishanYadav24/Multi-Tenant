@@ -146,6 +146,14 @@ CREATE TABLE IF NOT EXISTS duty_settings (
   PRIMARY KEY (tenant_id, exam_id),
   FOREIGN KEY (tenant_id, exam_id) REFERENCES exams(tenant_id, id)
 );
+CREATE TABLE IF NOT EXISTS exam_invigilators (
+  tenant_id TEXT NOT NULL,
+  exam_id TEXT NOT NULL,
+  staff_code TEXT NOT NULL,
+  PRIMARY KEY (tenant_id, exam_id, staff_code),
+  FOREIGN KEY (tenant_id, exam_id) REFERENCES exams(tenant_id, id),
+  FOREIGN KEY (tenant_id, staff_code) REFERENCES invigilators(tenant_id, staff_code)
+);
 CREATE TABLE IF NOT EXISTS attendance (
   tenant_id TEXT NOT NULL,
   exam_id TEXT NOT NULL,

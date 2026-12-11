@@ -1,4 +1,5 @@
 import { api, button, check, date, empty, entries, field, h, header, link, notify, openEditor, refresh, seatGrid, state, status, table } from './app.js';
+import { planEditor, scheduleFields, scheduleInput } from './planner.js';
 
 const at = (exam) => `/admin/exams/${exam}`;
 const post = (path, body = {}, method = 'POST') => api(path, { method, body });
@@ -95,10 +96,17 @@ function staffView(staff, courses) {
     await post('/admin/staff', { ...entries(form), courses: new FormData(form).getAll('courses') });
     notify('Invigilator added.');
   });
+  const setPassword = (person) => openEditor('Set invigilator password', `Set a sign-in password for ${person.name}.`, [
+    field('New password', { name: 'password', type: 'password', minlength: 12, maxlength: 72, required: true, autocomplete: 'new-password' }),
+  ], async (form) => {
+    await post(`/admin/staff/${encodeURIComponent(person.staff_code)}/password`, entries(form), 'PUT');
+    notify('Invigilator password set.');
+  });
   return [
     header('Invigilators', 'Manage staff eligibility and duty limits.', button('Add invigilator', add, 'primary')),
-    h('section', { class: 'panel' }, staff.length ? table(['Staff code', 'Name', 'Department', 'Maximum duties'],
-      staff.map((person) => [person.staff_code, person.name, person.department, String(person.max_duties)]))
+    h('section', { class: 'panel' }, staff.length ? table(['Staff code', 'Name', 'Department', 'Maximum duties', 'Account'],
+      staff.map((person) => [person.staff_code, person.name, person.department, String(person.max_duties),
+        button('Set password', () => setPassword(person), 'small', { 'aria-label': `Set password for ${person.name}` })]))
       : empty('No invigilators', 'Add eligible staff before publishing a seating plan.')),
   ];
 }
@@ -112,19 +120,15 @@ function hallChecks(halls, selected = new Set()) {
 function examEditor(halls) {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   openEditor('Create exam session', `Enter dates and times in this device’s time zone (${zone}). Select reserve halls for emergency moves.`, [
-    field('Session title', { name: 'title', required: true, maxlength: 120, placeholder: 'e.g. End-semester exams' }),
-    h('div', { class: 'form-grid' },
-      field('Starts', { name: 'startsAt', type: 'datetime-local', required: true }),
-      field('Ends', { name: 'endsAt', type: 'datetime-local', required: true }),
-      field('Reporting time (optional)', { name: 'reportingAt', type: 'datetime-local' }),
-      field('Duty reveal (minutes before reporting)', { name: 'revealMinutes', type: 'number', min: 0, max: 120, value: 15, required: true })),
+    scheduleFields(),
+    field('Duty reveal (minutes before reporting)', { name: 'revealMinutes', type: 'number', min: 0, max: 120, value: 15, required: true }),
     check('Also block diagonal neighbors with the same course or cohort', { name: 'diagonals', checked: true }),
     hallChecks(halls),
   ], async (form) => {
     const formData = new FormData(form);
     const data = entries(form);
-    for (const key of ['startsAt', 'endsAt', 'reportingAt']) if (data[key]) data[key] = new Date(data[key]).toISOString();
-    const result = await post('/admin/exams', { ...data, hallIds: formData.getAll('hallIds'), diagonals: Boolean(data.diagonals) });
+    const result = await post('/admin/exams', { ...scheduleInput(data), revealMinutes: data.revealMinutes,
+      hallIds: formData.getAll('hallIds'), diagonals: Boolean(data.diagonals) });
     state.exam = result.id;
     state.hall = null;
     notify('Exam session created.');
@@ -146,7 +150,7 @@ function rosterEditor(exam) {
   }, 'Import roster');
 }
 
-function actionEditor(exam, action) {
+function actionEditor(exam, action, dutyRatio = 30) {
   const options = {
     generate: ['Generate seating', 'Check usable and accessible capacity, then build a validated seating plan.', 'Generate seating'],
     publish: ['Publish seating', 'Release student seat slips and assign eligible invigilators. Duty halls remain hidden until their release window.', 'Publish seating'],
@@ -154,7 +158,7 @@ function actionEditor(exam, action) {
   };
   const [title, description, label] = options[action];
   const fields = action === 'publish' ? [field('Students per invigilator', { name: 'ratio', type: 'number',
-    required: true, min: 1, max: 300, value: 30 })] : [];
+    required: true, min: 1, max: 300, value: dutyRatio })] : [];
   openEditor(title, description, fields, async (form) => {
     const result = await post(at(exam.id) + '/' + action, entries(form));
     notify(action === 'generate' ? `Generated ${result.assigned} seat assignments.` : `Exam ${result.state.toLowerCase()}.`);
@@ -244,7 +248,7 @@ function examView(overview, data) {
     h('div', { class: 'actions' },
       exam.state === 'DRAFT' ? button('Import roster', () => rosterEditor(exam)) : null,
       exam.state === 'DRAFT' ? button('Generate seating', () => actionEditor(exam, 'generate'), 'primary') : null,
-      exam.state === 'ALLOCATED' ? button('Publish seating', () => actionEditor(exam, 'publish'), 'primary') : null,
+      exam.state === 'ALLOCATED' ? button('Publish seating', () => actionEditor(exam, 'publish', data.dutyRatio ?? 30), 'primary') : null,
       exam.state === 'PUBLISHED' ? button('Complete session', () => actionEditor(exam, 'complete')) : null));
   const marks = people.filter((person) => person.status).length;
   return [
@@ -261,7 +265,8 @@ function examView(overview, data) {
       }))) : hall ? chartView(data, hall) : null,
     h('section', { class: 'panel panel-heading' }, h('div', {}, h('h2', {}, 'Reports'),
       h('p', {}, 'Download attendance and audit history for this exam.')),
-    h('div', { class: 'actions' }, link('Attendance CSV', '/api' + at(exam.id) + '/attendance.csv', 'small'),
+    h('div', { class: 'actions' }, exam.state !== 'DRAFT' ? link('Seating CSV', '/api' + at(exam.id) + '/seating.csv', 'small') : null,
+      link('Attendance CSV', '/api' + at(exam.id) + '/attendance.csv', 'small'),
       link('Audit CSV', `/api/admin/reports/audit.csv?exam=${exam.id}`, 'small'),
       link('Audit PDF', `/api/admin/reports/audit.pdf?exam=${exam.id}`, 'small'))),
   ];
@@ -273,11 +278,12 @@ export async function renderAdmin() {
   if (view === 'halls') return hallsView(overview.halls);
   if (view === 'staff') return staffView(overview.staff, overview.courses);
   const exams = overview.exams;
-  const newExam = button('New exam session', () => examEditor(overview.halls), 'primary',
+  const newExam = button('New roster session', () => examEditor(overview.halls), 'secondary',
     { disabled: !overview.halls.some((hall) => hall.active) });
-  const title = header('Exam sessions', 'Plan seating, publish assignments, and track attendance.', newExam);
+  const title = header('Exam sessions', 'Plan seating, publish assignments, and track attendance.',
+    h('div', { class: 'actions' }, newExam, button('Plan exam seating', () => planEditor(overview), 'primary')));
   if (!exams.length) return [title, h('section', { class: 'panel' }, empty('No exam sessions yet',
-    newExam.disabled ? 'Create an active hall from Exam halls, then add a session.' : 'Create a session to begin importing and seating students.'))];
+    'Start a seating plan from course totals or create a roster session for named students.'))];
   const selected = exams.find((exam) => exam.id === state.exam) ?? exams[0];
   const selector = h('label', { class: 'session-selector' }, h('span', {}, 'Exam session'),
     h('select', { onchange: (event) => { state.exam = event.target.value; state.hall = null; refresh(); } },

@@ -74,10 +74,12 @@ export async function saveHall(tx, user, input, id = randomUUID(), updating = fa
     await tx.run('INSERT INTO halls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', tenant, id, building, room, floor, rows, columns, accessible, active);
   }
   const unusable = new Set(blocked.map((seat) => seat.join(':')));
-  for (let row = 1; row <= rows; row++) {
-    const placeholders = Array(columns).fill('(?, ?, ?, ?, ?)').join(', ');
-    const values = Array.from({ length: columns }, (_, offset) => {
-      const column = offset + 1;
+  for (let start = 0; start < rows * columns; start += 350) {
+    const count = Math.min(350, rows * columns - start);
+    const placeholders = Array(count).fill('(?, ?, ?, ?, ?)').join(', ');
+    const values = Array.from({ length: count }, (_, offset) => {
+      const row = Math.floor((start + offset) / columns) + 1;
+      const column = (start + offset) % columns + 1;
       return [tenant, id, row, column, Number(!unusable.has(`${row}:${column}`))];
     }).flat();
     await tx.run(`INSERT INTO seats VALUES ${placeholders}`, ...values);
@@ -86,9 +88,8 @@ export async function saveHall(tx, user, input, id = randomUUID(), updating = fa
   return { id };
 }
 
-export async function createExam(tx, user, input) {
+export async function createExam(tx, user, input, id = randomUUID()) {
   const tenant = user.tenant;
-  const id = randomUUID();
   const title = field(input.title, 'Exam title');
   const start = timestamp(input.startsAt, 'Start');
   const end = timestamp(input.endsAt, 'End');
@@ -136,5 +137,15 @@ export async function addInvigilator(tx, user, input, hash) {
   await tx.run('INSERT INTO invigilators VALUES (?, ?, ?, ?, ?)', tenant, staff, name, department, maxDuties);
   for (const course of courses) await tx.run('INSERT INTO invigilator_courses VALUES (?, ?, ?)', tenant, staff, course);
   await audit(tx, tenant, user.username, 'INVIGILATOR_CREATED', null, { staff });
+  return { staff };
+}
+
+export async function updateStaffPassword(tx, user, id, hash) {
+  const staff = code(id, 'Staff code');
+  const changed = await tx.run(`UPDATE accounts SET password_hash = ?
+    WHERE tenant_id = ? AND username = ? AND role = 'invigilator'`, hash, user.tenant, staff);
+  requireThat(changed, 'This invigilator is unavailable to your campus.', 403);
+  await tx.run('DELETE FROM login_sessions WHERE tenant_id = ? AND username = ?', user.tenant, staff);
+  await audit(tx, user.tenant, user.username, 'INVIGILATOR_PASSWORD_SET', null, { staff });
   return { staff };
 }

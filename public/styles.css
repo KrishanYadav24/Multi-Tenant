@@ -50,6 +50,7 @@ a:hover { text-decoration-color: var(--swiss-tan); }
 .signin-content p { margin-top: .55rem; }
 .login-form { display: grid; gap: 1rem; margin-top: 1.8rem; }
 .login-form .button { width: 100%; margin-top: .3rem; min-height: 46px; }
+.signin-content .install-app { margin-top: .8rem; }
 
 .shell { display: grid; grid-template-columns: 228px minmax(0, 1fr); min-height: 100svh; }
 .sidebar { position: sticky; top: 0; display: flex; flex-direction: column; height: 100svh; gap: 1.7rem; padding: 1.6rem 1.1rem 1.2rem; background: var(--swiss-paper); border-right: 1px solid var(--swiss-rule); }
@@ -207,6 +208,10 @@ dialog::backdrop { background: rgb(0 0 0 / 50%); }
 .editor-heading { padding: 1.25rem var(--panel-padding); border-bottom: 1px solid var(--swiss-rule); }
 .editor-heading p { margin-top: .4rem; font-size: .88rem; }
 .editor-form { display: grid; gap: .95rem; padding: 1.25rem var(--panel-padding); }
+.planning-form, .planner-section, .planner-fields, .planner-rows, .planner-row { display: grid; gap: .75rem; }
+.planner-section { border: 0; border-top: 2px solid var(--swiss-black); padding: .8rem 0 1rem; }
+.planner-row { background: var(--swiss-paper); }
+.planner-section > .button, .planner-section > .field { justify-self: start; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; }
 .form-actions { justify-content: flex-end; margin-top: .25rem; }
 .form-error, .signin-content .form-error { padding: .65rem .7rem; border-left: 2px solid var(--swiss-black); background: var(--swiss-paper); color: var(--swiss-black); font-size: .85rem; white-space: pre-line; }
